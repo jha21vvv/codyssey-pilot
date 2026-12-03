@@ -1,0 +1,12 @@
+게임 스토어 출시 페이지용 장면 카드 일러스트 ({scene_id}).
+주제: {theme}.
+핵심 색상 팔레트: {palette} ({style_palette}).
+중심 상징 구도: {center_shape} 형태의 중앙 실루엣.
+필수 포함 요소: {required_elements}.
+금지 요소(절대 포함 금지): {forbidden_elements}.
+구도 규칙: {style_density}.
+[render]
+contrast=1.0
+outline_px=0
+light=none
+grain=dots

@@ -1,0 +1,104 @@
+[
+  {
+    "scene_id": "scene_01",
+    "purpose": {
+      "theme": "달빛 숲의 입구",
+      "palette": ["#1B2A4A", "#D8E2F3"],
+      "center_shape": "arch",
+      "icon_kinds": ["square", "circle"]
+    },
+    "required_elements": ["돌문", "초승달 문양"],
+    "forbidden_elements": ["판독 가능한 글자", "사람 얼굴"],
+    "style_rules": {
+      "palette": "장면별 지정 2색 팔레트를 중심으로 일관된 색조 유지",
+      "lighting": "좌상단에서 부드럽게 비추는 방향성 광원으로 입체감 형성",
+      "density": "중심 도형과 필수 요소 2개가 겹치지 않는 여백 균형 구도",
+      "texture": "게임 스토어 카드에 어울리는 무광 종이 질감과 미세 입자감"
+    }
+  },
+  {
+    "scene_id": "scene_02",
+    "purpose": {
+      "theme": "안개 낀 항구",
+      "palette": ["#2C3E50", "#B8C9D4"],
+      "center_shape": "triangle",
+      "icon_kinds": ["triangle", "square"]
+    },
+    "required_elements": ["돛단배", "등대"],
+    "forbidden_elements": ["실제 상표", "판독 가능한 글자"],
+    "style_rules": {
+      "palette": "장면별 지정 2색 팔레트를 중심으로 일관된 색조 유지",
+      "lighting": "좌상단에서 부드럽게 비추는 방향성 광원으로 입체감 형성",
+      "density": "중심 도형과 필수 요소 2개가 겹치지 않는 여백 균형 구도",
+      "texture": "게임 스토어 카드에 어울리는 무광 종이 질감과 미세 입자감"
+    }
+  },
+  {
+    "scene_id": "scene_03",
+    "purpose": {
+      "theme": "수정 공방",
+      "palette": ["#1A233A", "#48CAE4"],
+      "center_shape": "diamond",
+      "icon_kinds": ["square", "triangle"]
+    },
+    "required_elements": ["작업대", "파란 수정"],
+    "forbidden_elements": ["사람 얼굴", "워터마크"],
+    "style_rules": {
+      "palette": "장면별 지정 2색 팔레트를 중심으로 일관된 색조 유지",
+      "lighting": "좌상단에서 부드럽게 비추는 방향성 광원으로 입체감 형성",
+      "density": "중심 도형과 필수 요소 2개가 겹치지 않는 여백 균형 구도",
+      "texture": "게임 스토어 카드에 어울리는 무광 종이 질감과 미세 입자감"
+    }
+  },
+  {
+    "scene_id": "scene_04",
+    "purpose": {
+      "theme": "사막 관측소",
+      "palette": ["#6B3E26", "#F2C57C"],
+      "center_shape": "circle",
+      "icon_kinds": ["triangle", "circle"]
+    },
+    "required_elements": ["망원경", "관측 돔"],
+    "forbidden_elements": ["실제 로고", "워터마크"],
+    "style_rules": {
+      "palette": "장면별 지정 2색 팔레트를 중심으로 일관된 색조 유지",
+      "lighting": "좌상단에서 부드럽게 비추는 방향성 광원으로 입체감 형성",
+      "density": "중심 도형과 필수 요소 2개가 겹치지 않는 여백 균형 구도",
+      "texture": "게임 스토어 카드에 어울리는 무광 종이 질감과 미세 입자감"
+    }
+  },
+  {
+    "scene_id": "scene_05",
+    "purpose": {
+      "theme": "지하 기록보관소",
+      "palette": ["#2A1F2D", "#E6B86A"],
+      "center_shape": "square",
+      "icon_kinds": ["square", "circle"]
+    },
+    "required_elements": ["책장", "빛나는 지도"],
+    "forbidden_elements": ["사람 얼굴", "판독 가능한 개인정보"],
+    "style_rules": {
+      "palette": "장면별 지정 2색 팔레트를 중심으로 일관된 색조 유지",
+      "lighting": "좌상단에서 부드럽게 비추는 방향성 광원으로 입체감 형성",
+      "density": "중심 도형과 필수 요소 2개가 겹치지 않는 여백 균형 구도",
+      "texture": "게임 스토어 카드에 어울리는 무광 종이 질감과 미세 입자감"
+    }
+  },
+  {
+    "scene_id": "scene_06",
+    "purpose": {
+      "theme": "하늘 다리",
+      "palette": ["#1D4E89", "#F7D6A0"],
+      "center_shape": "hexagon",
+      "icon_kinds": ["square", "circle"]
+    },
+    "required_elements": ["공중 다리", "비행선"],
+    "forbidden_elements": ["실제 상표", "워터마크"],
+    "style_rules": {
+      "palette": "장면별 지정 2색 팔레트를 중심으로 일관된 색조 유지",
+      "lighting": "좌상단에서 부드럽게 비추는 방향성 광원으로 입체감 형성",
+      "density": "중심 도형과 필수 요소 2개가 겹치지 않는 여백 균형 구도",
+      "texture": "게임 스토어 카드에 어울리는 무광 종이 질감과 미세 입자감"
+    }
+  }
+]
