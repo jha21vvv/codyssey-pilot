@@ -1,0 +1,50 @@
+[
+  {
+    "asset_id": "scene_01__prompt_v1__service",
+    "scene_id": "scene_01",
+    "prompt_version": "v1",
+    "filename": "fixtures/service_candidates/scene_01__prompt_v1__service.jpg",
+    "model": "Antigravity Image Generator (Google Imagen)",
+    "seed_or_request_id": "없음",
+    "generated_at": "2026-12-03T11:15:54+09:00",
+    "source": "antigravity_image_generator_subagent",
+    "license": "Google Generative AI Terms of Service (2026-12-03 확인, 상업적/비상업적 이용은 계정 플랜 및 Google AI 약관 준수)",
+    "prompt_text": "게임 스토어 출시 페이지용 장면 카드 일러스트 (scene_01). 주제: 달빛 숲의 입구. 핵심 색상 팔레트: #1B2A4A, #D8E2F3 (장면별 지정 2색 팔레트를 중심으로 일관된 색조 유지). 중심 상징 구도: arch 형태의 중앙 실루엣. 필수 포함 요소: 돌문, 초승달 문양. 금지 요소(절대 포함 금지): 판독 가능한 글자, 사람 얼굴. 구도 규칙: 중심 도형과 필수 요소 2개가 겹치지 않는 여백 균형 구도."
+  },
+  {
+    "asset_id": "scene_01__prompt_v2__service",
+    "scene_id": "scene_01",
+    "prompt_version": "v2",
+    "filename": "fixtures/service_candidates/scene_01__prompt_v2__service.jpg",
+    "model": "Antigravity Image Generator (Google Imagen)",
+    "seed_or_request_id": "없음",
+    "generated_at": "2026-12-03T11:16:01+09:00",
+    "source": "antigravity_image_generator_subagent",
+    "license": "Google Generative AI Terms of Service (2026-12-03 확인, 상업적/비상업적 이용은 계정 플랜 및 Google AI 약관 준수)",
+    "prompt_text": "게임 스토어 출시 페이지용 장면 카드 일러스트 (scene_01). 주제: 달빛 숲의 입구. 핵심 색상 팔레트: #1B2A4A, #D8E2F3 (장면별 지정 2색 팔레트를 중심으로 일관된 색조 유지). 중심 상징 구도: arch 형태의 중앙 실루엣과 배경 사이의 명암 대비를 선명하게 강조한다. 필수 포함 요소: 돌문, 초승달 문양 — 두 요소 모두 한눈에 식별되도록 또렷한 외곽선과 높은 대비로 강조해 배치한다. 금지 요소(절대 포함 금지): 판독 가능한 글자, 사람 얼굴. 구도 규칙: 중심 도형과 필수 요소 2개가 겹치지 않는 여백 균형 구도."
+  },
+  {
+    "asset_id": "scene_01__prompt_v3__service",
+    "scene_id": "scene_01",
+    "prompt_version": "v3",
+    "filename": "fixtures/service_candidates/scene_01__prompt_v3__service.jpg",
+    "model": "Antigravity Image Generator (Google Imagen)",
+    "seed_or_request_id": "없음",
+    "generated_at": "2026-12-03T11:16:35+09:00",
+    "source": "antigravity_image_generator_subagent",
+    "license": "Google Generative AI Terms of Service (2026-12-03 확인, 상업적/비상업적 이용은 계정 플랜 및 Google AI 약관 준수)",
+    "prompt_text": "게임 스토어 출시 페이지용 장면 카드 일러스트 (scene_01). 주제: 달빛 숲의 입구. 핵심 색상 팔레트: #1B2A4A, #D8E2F3 (장면별 지정 2색 팔레트를 중심으로 일관된 색조 유지). 중심 상징 구도: arch 형태의 중앙 실루엣과 배경 사이의 명암 대비를 선명하게 강조한다. 필수 포함 요소: 돌문, 초승달 문양 — 두 요소 모두 한눈에 식별되도록 또렷한 외곽선과 높은 대비로 강조해 배치한다. 조명 연출: 좌상단에서 부드럽게 비추는 방향성 광원으로 입체감 형성. 재질 마감: 게임 스토어 카드에 어울리는 무광 종이 질감과 미세 입자감. 금지 요소(절대 포함 금지): 판독 가능한 글자, 사람 얼굴. 구도 규칙: 중심 도형과 필수 요소 2개가 겹치지 않는 여백 균형 구도."
+  },
+  {
+    "asset_id": "scene_01__prompt_v1__service_r2",
+    "scene_id": "scene_01",
+    "prompt_version": "v1_r2",
+    "filename": "fixtures/service_candidates/scene_01__prompt_v1__service_r2.jpg",
+    "model": "Antigravity Image Generator (Google Imagen)",
+    "seed_or_request_id": "없음",
+    "generated_at": "2026-12-03T11:17:37+09:00",
+    "source": "antigravity_image_generator_subagent",
+    "license": "Google Generative AI Terms of Service (2026-12-03 확인, 상업적/비상업적 이용은 계정 플랜 및 Google AI 약관 준수)",
+    "prompt_text": "게임 스토어 출시 페이지용 장면 카드 일러스트 (scene_01, v1 개정판). 주제: 달빛 숲의 입구. 핵심 색상 팔레트: #1B2A4A(깊은 남색 밤하늘 배경), #D8E2F3(밝은 달빛 하이라이트) — 두 색 중심의 일관된 색조 유지. 중심 상징 구도: arch 형태의 중앙 숲 실루엣과 배경의 명암 대비를 높인다. 필수 포함 요소: 돌문, 초승달 문양 — 서로 겹치지 않게 여백을 두고 선명한 외곽선으로 배치한다. 조명과 마감 보완(v1 실패 원인 수정): 평면적인 밝은 배경 대신 좌상단에서 내려오는 부드러운 달빛 방향성 광원을 추가하고, 표면 전체에 미세한 무광 종이 질감을 적용한다. 금지 요소(절대 포함 금지): 판독 가능한 글자, 사람 얼굴. 구도 규칙: 중심 도형과 필수 요소 2개가 겹치지 않는 여백 균형 구도."
+  }
+]

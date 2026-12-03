@@ -1,0 +1,220 @@
+[
+  {
+    "asset_id": "scene_01__prompt_v1",
+    "filename": "fixtures/t01_candidates/scene_01__prompt_v1.png",
+    "spec_pass": true,
+    "reasons": [],
+    "format": "PNG",
+    "size": [
+      1024,
+      1024
+    ],
+    "mode": "RGB"
+  },
+  {
+    "asset_id": "scene_01__prompt_v2",
+    "filename": "fixtures/t01_candidates/scene_01__prompt_v2.png",
+    "spec_pass": true,
+    "reasons": [],
+    "format": "PNG",
+    "size": [
+      1024,
+      1024
+    ],
+    "mode": "RGB"
+  },
+  {
+    "asset_id": "scene_01__prompt_v3",
+    "filename": "fixtures/t01_candidates/scene_01__prompt_v3.png",
+    "spec_pass": true,
+    "reasons": [],
+    "format": "PNG",
+    "size": [
+      1024,
+      1024
+    ],
+    "mode": "RGB"
+  },
+  {
+    "asset_id": "scene_02__prompt_v1",
+    "filename": "fixtures/t01_candidates/scene_02__prompt_v1.png",
+    "spec_pass": false,
+    "reasons": [
+      "size_mismatch"
+    ],
+    "format": "PNG",
+    "size": [
+      768,
+      1024
+    ],
+    "mode": "RGB"
+  },
+  {
+    "asset_id": "scene_02__prompt_v2",
+    "filename": "fixtures/t01_candidates/scene_02__prompt_v2.png",
+    "spec_pass": true,
+    "reasons": [],
+    "format": "PNG",
+    "size": [
+      1024,
+      1024
+    ],
+    "mode": "RGB"
+  },
+  {
+    "asset_id": "scene_02__prompt_v3",
+    "filename": "fixtures/t01_candidates/scene_02__prompt_v3.png",
+    "spec_pass": true,
+    "reasons": [],
+    "format": "PNG",
+    "size": [
+      1024,
+      1024
+    ],
+    "mode": "RGB"
+  },
+  {
+    "asset_id": "scene_03__prompt_v1",
+    "filename": "fixtures/t01_candidates/scene_03__prompt_v1.png",
+    "spec_pass": true,
+    "reasons": [],
+    "format": "PNG",
+    "size": [
+      1024,
+      1024
+    ],
+    "mode": "RGB"
+  },
+  {
+    "asset_id": "scene_03__prompt_v2",
+    "filename": "fixtures/t01_candidates/scene_03__prompt_v2.png",
+    "spec_pass": true,
+    "reasons": [],
+    "format": "PNG",
+    "size": [
+      1024,
+      1024
+    ],
+    "mode": "RGB"
+  },
+  {
+    "asset_id": "scene_03__prompt_v3",
+    "filename": "fixtures/t01_candidates/scene_03__prompt_v3.png",
+    "spec_pass": true,
+    "reasons": [],
+    "format": "PNG",
+    "size": [
+      1024,
+      1024
+    ],
+    "mode": "RGB"
+  },
+  {
+    "asset_id": "scene_04__prompt_v1",
+    "filename": "fixtures/t01_candidates/scene_04__prompt_v1.png",
+    "spec_pass": true,
+    "reasons": [],
+    "format": "PNG",
+    "size": [
+      1024,
+      1024
+    ],
+    "mode": "RGB"
+  },
+  {
+    "asset_id": "scene_04__prompt_v2",
+    "filename": "fixtures/t01_candidates/scene_04__prompt_v2.png",
+    "spec_pass": true,
+    "reasons": [],
+    "format": "PNG",
+    "size": [
+      1024,
+      1024
+    ],
+    "mode": "RGB"
+  },
+  {
+    "asset_id": "scene_04__prompt_v3",
+    "filename": "fixtures/t01_candidates/scene_04__prompt_v3.png",
+    "spec_pass": true,
+    "reasons": [],
+    "format": "PNG",
+    "size": [
+      1024,
+      1024
+    ],
+    "mode": "RGB"
+  },
+  {
+    "asset_id": "scene_05__prompt_v1",
+    "filename": "fixtures/t01_candidates/scene_05__prompt_v1.png",
+    "spec_pass": true,
+    "reasons": [],
+    "format": "PNG",
+    "size": [
+      1024,
+      1024
+    ],
+    "mode": "RGB"
+  },
+  {
+    "asset_id": "scene_05__prompt_v2",
+    "filename": "fixtures/t01_candidates/scene_05__prompt_v2.png",
+    "spec_pass": true,
+    "reasons": [],
+    "format": "PNG",
+    "size": [
+      1024,
+      1024
+    ],
+    "mode": "RGB"
+  },
+  {
+    "asset_id": "scene_05__prompt_v3",
+    "filename": "fixtures/t01_candidates/scene_05__prompt_v3.png",
+    "spec_pass": true,
+    "reasons": [],
+    "format": "PNG",
+    "size": [
+      1024,
+      1024
+    ],
+    "mode": "RGB"
+  },
+  {
+    "asset_id": "scene_06__prompt_v1",
+    "filename": "fixtures/t01_candidates/scene_06__prompt_v1.png",
+    "spec_pass": true,
+    "reasons": [],
+    "format": "PNG",
+    "size": [
+      1024,
+      1024
+    ],
+    "mode": "RGB"
+  },
+  {
+    "asset_id": "scene_06__prompt_v2",
+    "filename": "fixtures/t01_candidates/scene_06__prompt_v2.png",
+    "spec_pass": true,
+    "reasons": [],
+    "format": "PNG",
+    "size": [
+      1024,
+      1024
+    ],
+    "mode": "RGB"
+  },
+  {
+    "asset_id": "scene_06__prompt_v3",
+    "filename": "fixtures/t01_candidates/scene_06__prompt_v3.png",
+    "spec_pass": true,
+    "reasons": [],
+    "format": "PNG",
+    "size": [
+      1024,
+      1024
+    ],
+    "mode": "RGB"
+  }
+]

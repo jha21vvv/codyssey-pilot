@@ -1,0 +1,1258 @@
+================================================================================
+codyssey_pilot (T01) 핵심 프로덕션 소스 코드 통합본 (NotebookLM 전용)
+포함 파일: scripts/generate_t01_public_samples.py, scripts/check_t01_candidates.py, scripts/review_t01_candidates.py, scripts/validate_t01_package.py
+================================================================================
+
+################################################################################
+# FILE: scripts/generate_t01_public_samples.py
+################################################################################
+"""후보 생성기 (공개 생성 규칙의 그리기 절차)
+
+장면 브리프(fixtures/t01_briefs.json)와 프롬프트 템플릿(prompts/v1.txt~v3.txt)의
+[render] 지시를 읽어, 고정 seed 식(seed_base + i * 10 + j)으로 18개의 결정론적
+후보 PNG와 자산 매니페스트(fixtures/t01_candidates_manifest.json)를 생성한다.
+"""
+# [1차]: CLI 파서(argparse), JSON 입출력(json), 난수 생성기(random), 시스템(sys), 경로 객체(Path)를 임포트합니다.
+# [2차]: 옵션 안내원, 설계도 리더기, 개인 주사위 통, 인코딩 수리기, 파일 주소록을 작업대에 준비합니다.
+import argparse
+import json
+import random
+import sys
+from pathlib import Path
+
+# [1차]: Pillow 의 핵심 모듈(이미지 생성, 도형 그리기, 대비 보정, 필터, 글꼴)을 임포트합니다.
+# [2차]: 디지털 도화지, 붓, 명암 조절 다이얼, 블러 필터, 스탬프 글꼴 도구를 꺼냅니다.
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
+
+# [1차]: Windows 콘솔에서 UTF-8 한글 출력이 깨지지 않도록 stdout 인코딩을 재설정합니다.
+# [2차]: 터미널 출력 통로를 UTF-8로 고정해 한글 완료 메시지가 깨지지 않게 방어합니다.
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+
+# [1차]: 기본 캔버스 크기(1024x1024), 고정 생성 시각 문자열, 프롬프트 버전 3종을 상수로 정의합니다.
+# [2차]: 표준 도화지 규격, 기록용 타임스탬프, 그리고 v1·v2·v3 버전 이름표를 정해둡니다.
+SIZE = (1024, 1024)
+GENERATED_AT = "2026-12-03T11:30:00+09:00"
+PROMPT_VERSIONS = ("v1", "v2", "v3")
+
+# [1차]: 렌더 지시가 생략되었을 때 사용하는 무효과 기본값 딕셔너리입니다.
+# [2차]: 아무 옵션도 안 적었을 때 대비·외곽선·조명·질감을 기본 상태로 유지하는 안전 기본값표입니다.
+NO_EFFECT = {
+    "contrast": 1.0,
+    "outline_px": 0,
+    "light": "none",
+    "grain": "dots",
+    "noise_count": 600,
+}
+
+# [1차]: 허용되는 중심 도형 6종과 필수 요소 아이콘 3종 튜플입니다.
+# [2차]: 도화지에 찍을 수 있는 공식 중심 도장 6개와 필수 요소 도장 3개 목록입니다.
+CENTER_SHAPES = ("circle", "square", "triangle", "diamond", "hexagon", "arch")
+ICON_KINDS = ("square", "circle", "triangle")
+
+# [1차]: 검수 파이프라인 동작 확인용 공개 오류 샘플 3건의 asset_id 와 설명 매핑입니다.
+# [2차]: 검사기가 불량품을 진짜로 잡아내는지 테스트하려고 일부러 심는 3종 불량 샘플 기록표입니다.
+PUBLIC_ERROR_SAMPLES = {
+    "scene_02__prompt_v1": "size: 768x1024 해상도로 생성한 규격 불일치 오류 샘플",
+    "scene_04__prompt_v1": "forbidden: SAMPLE 워터마크를 그린 금지 요소 오류 샘플",
+    "scene_05__prompt_v2": "required: 필수 요소인 책장 아이콘을 제외한 누락 오류 샘플",
+}
+
+
+# [1차]: '#RRGGBB' 16진수 색 문자열을 (R, G, B) 정수 튜플로 변환합니다.
+# [2차]: '#1B2A4A' 같은 웹 색상 코드를 컴퓨터가 이해하는 물감 배합 숫자 (27, 42, 74)로 바꿉니다.
+def hex_to_rgb(code):
+    """'#RRGGBB' 를 (R, G, B) 로 바꾼다."""
+    code = code.lstrip("#")
+    return tuple(int(code[i:i + 2], 16) for i in (0, 2, 4))
+
+
+# [1차]: ITU-R BT.601 휘도 공식으로 배경 밝기를 계산해 밝으면 어두운 색, 어두우면 밝은 색을 반환합니다.
+# [2차]: 어두운 밤하늘 위에는 밝은 흰색 아이콘을, 밝은 배경 위에는 짙은 먹색 아이콘을 골라 잘 보이게 합니다.
+def _contrast_color(rgb):
+    """배경 밝기에 따라 잘 보이는 아이콘 색(밝은 색 또는 어두운 색)을 고른다."""
+    r, g, b = rgb
+    return (24, 24, 24) if (0.299 * r + 0.587 * g + 0.114 * b) >= 128 else (240, 240, 240)
+
+
+# [1차]: y 좌표에 따라 t=0~0.35 비율로 팔레트 1번 색과 2번 색을 선형 보간해 가로선으로 배경을 채웁니다.
+# [2차]: 도화지 맨 위부터 맨 아래까지 한 줄씩 내려가며 두 물감을 서서히 섞어 부드러운 배경 그라데이션을 칠합니다.
+def draw_background(img, palette):
+    """첫째 팔레트 색에서 둘째 팔레트 색으로 위에서 아래로 섞어 배경을 채운다."""
+    top, bottom = palette[0], palette[1]
+    w, h = img.size
+    draw = ImageDraw.Draw(img)
+    for y in range(h):
+        t = 0.35 * y / max(h - 1, 1)
+        color = tuple(round(top[i] * (1 - t) + bottom[i] * t) for i in range(3))
+        draw.line([(0, y), (w, y)], fill=color)
+
+
+# [1차]: 지정된 중심 좌표(center)와 반지름(radius)을 기준으로 6종 도형 중 하나를 그립니다.
+# [2차]: 장면의 대표 상징(아치, 삼각형, 다이아몬드 등)을 도화지 한가운데 큼지막하게 찍습니다.
+def draw_center_shape(draw, shape, color, center, radius):
+    """중심 도형을 그린다. shape 는 CENTER_SHAPES 가운데 하나이다."""
+    cx, cy = center
+    r = radius
+    if shape == "circle":
+        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=color)
+    elif shape == "square":
+        draw.rectangle([cx - r, cy - r, cx + r, cy + r], fill=color)
+    elif shape == "triangle":
+        draw.polygon([(cx, cy - r), (cx + r, cy + r), (cx - r, cy + r)], fill=color)
+    elif shape == "diamond":
+        draw.polygon([(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)], fill=color)
+    elif shape == "hexagon":
+        k = r // 2
+        draw.polygon(
+            [(cx - k, cy - r), (cx + k, cy - r), (cx + r, cy),
+             (cx + k, cy + r), (cx - k, cy + r), (cx - r, cy)],
+            fill=color,
+        )
+    elif shape == "arch":
+        draw.pieslice([cx - r, cy - r, cx + r, cy + r], 180, 360, fill=color)
+        draw.rectangle([cx - r, cy, cx + r, cy + r], fill=color)
+    else:
+        raise ValueError("알 수 없는 중심 도형: %s (가능한 값: %s)" % (shape, ", ".join(CENTER_SHAPES)))
+
+
+# [1차]: 필수 요소 아이콘을 사각형 경계(box) 안에 채워 그리고 outline_px > 0 이면 대비 외곽선을 추가합니다.
+# [2차]: 필수 요소 도장(네모/동그라미/세모)을 찍고, v2·v3에서는 테두리 펜으로 외곽선을 굵게 둘러 강조합니다.
+def draw_icon(draw, kind, box, color, outline_px=0, outline_color=None):
+    """필수 요소 아이콘 하나를 box(x0, y0, x1, y1) 안에 그린다. kind 는 ICON_KINDS 가운데 하나이다."""
+    x0, y0, x1, y1 = box
+    width = int(outline_px)
+    line = outline_color if (width > 0 and outline_color is not None) else None
+    if kind == "square":
+        draw.rectangle(box, fill=color, outline=line, width=width)
+    elif kind == "circle":
+        draw.ellipse(box, fill=color, outline=line, width=width)
+    elif kind == "triangle":
+        points = [((x0 + x1) // 2, y0), (x1, y1), (x0, y1)]
+        draw.polygon(points, fill=color)
+        if line is not None:
+            draw.line(points + [points[0]], fill=line, width=width)
+    else:
+        raise ValueError("알 수 없는 아이콘 모양: %s (가능한 값: %s)" % (kind, ", ".join(ICON_KINDS)))
+
+
+# [1차]: 두 사각형 a, b 가 여백(gap)을 포함해 서로 겹치는지 AABB 충돌 공식으로 판정합니다.
+# [2차]: 두 스티커 사이에 최소 16px 간격이 확보되었는지 겹침 여부를 검사합니다.
+def _overlaps(a, b, gap):
+    return not (a[2] + gap <= b[0] or b[2] + gap <= a[0] or a[3] + gap <= b[1] or b[3] + gap <= a[1])
+
+
+# [1차]: 난수 생성기(rng)로 아이콘 좌표를 최대 200회 시도해 중심 도형 및 기존 아이콘과 겹치지 않는 위치를 고릅니다.
+# [2차]: 주사위를 굴려 스티커 붙일 자리를 찾되, 중심 도형이나 다른 스티커와 부딪히면 빈자리가 나올 때까지 다시 굴립니다.
+def place_icons(rng, count, canvas, icon_size, avoid_box, gap=16):
+    """아이콘 count 개의 자리를 중심 도형(avoid_box)과 서로 겹치지 않게 고른다."""
+    w, h = canvas
+    margin = 24
+    boxes = []
+    for _ in range(count):
+        for _attempt in range(200):
+            x = rng.randint(margin, w - margin - icon_size)
+            y = rng.randint(margin, h - margin - icon_size)
+            box = (x, y, x + icon_size, y + icon_size)
+            if not _overlaps(box, avoid_box, gap) and all(not _overlaps(box, b, gap) for b in boxes):
+                boxes.append(box)
+                break
+        else:
+            raise RuntimeError("아이콘 자리를 찾지 못함. icon_size 를 줄이거나 중심 도형을 작게 한다")
+    return boxes
+
+
+# [1차]: grain 모드에 따라 작은 원형 점('dots') 또는 픽셀 명암 미세 흔들기('paper', count*4회)를 적용합니다.
+# [2차]: dots면 도화지에 물방울 점을 뿌리고, paper면 무광 도화지 결처럼 미세한 입자를 4배 촘촘하게 입힙니다.
+def draw_noise(img, rng, grain, count, color):
+    """노이즈 점을 그린다. grain 이 'dots' 이면 작은 점을, 'paper' 이면 무광 종이 같은 잔 얼룩을 흩뿌린다."""
+    w, h = img.size
+    draw = ImageDraw.Draw(img)
+    if grain == "dots":
+        for _ in range(count):
+            x, y = rng.randrange(w), rng.randrange(h)
+            r = rng.randint(1, 3)
+            draw.ellipse([x - r, y - r, x + r, y + r], fill=color)
+    elif grain == "paper":
+        for _ in range(count * 4):
+            x, y = rng.randrange(w), rng.randrange(h)
+            base = img.getpixel((x, y))[:3]
+            shift = rng.randint(-18, 18)
+            draw.point((x, y), fill=tuple(max(0, min(255, c + shift)) for c in base))
+    else:
+        raise ValueError("알 수 없는 grain: %s (가능한 값: dots, paper)" % grain)
+
+
+# [1차]: contrast 계수가 1.0 이 아니면 ImageEnhance.Contrast 로 명암 대비를 증폭합니다.
+# [2차]: 대비 다이얼이 1.0보다 크면 밝은 곳은 더 밝게, 어두운 곳은 더 어둡게 또렷이 보정합니다.
+def apply_contrast(img, factor):
+    """대비 계수를 적용한다. 1.0 이면 그대로이다."""
+    return img if float(factor) == 1.0 else ImageEnhance.Contrast(img).enhance(float(factor))
+
+
+# [1차]: light=='top_left' 일 때 좌상단에 반투명 따뜻한 타원(alpha=70)을 알파 합성합니다.
+# [2차]: 왼쪽 위 모서리에서 부드러운 손전등 빛을 비추듯 반투명 광원 레이어를 겹쳐 입체감을 줍니다.
+def apply_light(img, light):
+    """light 가 'top_left' 이면 왼쪽 위에 반투명 타원형 조명을 더한다. 'none' 이면 그대로이다."""
+    if light == "none":
+        return img
+    if light != "top_left":
+        raise ValueError("알 수 없는 light: %s (가능한 값: none, top_left)" % light)
+    w, h = img.size
+    glow = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    ImageDraw.Draw(glow).ellipse([-w // 4, -h // 4, w // 2, h // 2], fill=(255, 250, 230, 70))
+    return Image.alpha_composite(img.convert("RGBA"), glow).convert("RGB")
+
+
+# [1차]: 구버전 Pillow 호환을 위해 기본 비트맵 글꼴을 확대하고 MaxFilter 로 검은 테두리를 합성합니다.
+# [2차]: 글자 크기를 키울 수 없는 구형 버전에서도 선명한 워터마크가 찍히도록 확대 복사하는 안전장치입니다.
+def _paste_scaled_text(img, text, height):
+    """기본 비트맵 글꼴로 작게 쓴 글자를 height 높이 가까이 키워 흰 글자와 검은 테두리로 붙인다."""
+    small = Image.new("L", (8 * len(text) + 8, 24), 0)
+    ImageDraw.Draw(small).text((4, 4), text, fill=255, font=ImageFont.load_default())
+    small = small.crop(small.getbbox())
+    scale = max(1, height // small.size[1])
+    nearest = getattr(Image, "Resampling", Image).NEAREST
+    mask = small.resize((small.size[0] * scale, small.size[1] * scale), nearest)
+    edge = mask.filter(ImageFilter.MaxFilter(5))
+    x = (img.size[0] - mask.size[0]) // 2
+    y = img.size[1] - mask.size[1] - img.size[1] // 12
+    img.paste((0, 0, 0), (x, y), edge)
+    img.paste((255, 255, 255), (x, y), mask)
+
+
+# [1차]: 이미지 하단 중앙에 흰색 글자 + 검은 테두리로 워터마크("SAMPLE")를 그립니다.
+# [2차]: 금지 요소 검사 테스트용으로 그림 아래쪽에 큼지막한 'SAMPLE' 도장을 찍습니다.
+def draw_watermark(img, text="SAMPLE"):
+    """이미지 가운데 아래쪽에 워터마크 글자를 그린다."""
+    draw = ImageDraw.Draw(img)
+    try:
+        font = ImageFont.load_default(size=max(24, img.size[0] // 10))
+    except TypeError:
+        _paste_scaled_text(img, text, max(24, img.size[0] // 10))
+        return
+    left, top, right, bottom = draw.textbbox((0, 0), text, font=font)
+    x = (img.size[0] - (right - left)) // 2
+    y = img.size[1] - (bottom - top) - img.size[1] // 12
+    draw.text((x, y), text, fill=(255, 255, 255), font=font, stroke_width=2, stroke_fill=(0, 0, 0))
+
+
+# [1차]: 고정된 난수 소비 순서(1.중심 이동 -> 2.아이콘 배치 -> 3.노이즈)와 후처리로 후보 이미지 1장을 렌더링합니다.
+# [2차]: 정해진 순서대로만 주사위를 굴려 배경 → 중심 도형 → 아이콘 → 질감 → 대비/조명 순으로 카드 1장을 완성합니다.
+def render_candidate(rng, palette, center_shape, icons, render=None, size=SIZE,
+                     max_shift=40, center_radius=200, icon_size=120, noise_count=600):
+    """후보 이미지 한 장을 그려 RGB 이미지로 돌려준다."""
+    settings = dict(NO_EFFECT)
+    settings.update(render or {})
+    effective_noise = int(settings.get("noise_count", noise_count))
+    pal = [hex_to_rgb(c) for c in palette]
+    w, h = size
+    img = Image.new("RGB", size)
+    draw_background(img, pal)
+    draw = ImageDraw.Draw(img)
+
+    # [1차]: 1) 중심 도형 위치 이동 난수 소비 (dx, dy) 및 중심 도형 렌더링.
+    # [2차]: 첫 번째 주사위로 중심 도형을 살짝 움직인 뒤 도화지 가운데에 그립니다.
+    dx = rng.randint(-max_shift, max_shift)
+    dy = rng.randint(-max_shift, max_shift)
+    center = (w // 2 + dx, h // 2 + dy)
+    radius = min(center_radius, min(w, h) // 4)
+    draw_center_shape(draw, center_shape, pal[1], center, radius)
+    avoid = (center[0] - radius, center[1] - radius, center[0] + radius, center[1] + radius)
+
+    # [1차]: 2) 아이콘 배치 난수 소비 및 외곽선 포함 아이콘 렌더링.
+    # [2차]: 두 번째 주사위로 중심 도형을 피해 필수 요소 아이콘 자리를 잡고 찍어냅니다.
+    icon_color = _contrast_color(pal[0])
+    outline_color = _contrast_color(icon_color)
+    for kind, box in zip(icons, place_icons(rng, len(icons), size, icon_size, avoid)):
+        draw_icon(draw, kind, box, icon_color, int(settings["outline_px"]), outline_color)
+
+    # [1차]: 3) 노이즈 점/종이 질감 난수 소비 후 대비·좌상단 조명 후처리 적용.
+    # [2차]: 세 번째 주사위로 표면 질감을 뿌린 뒤 대비와 조명으로 마감하고 RGB 이미지로 반환합니다.
+    draw_noise(img, rng, settings["grain"], effective_noise, pal[1])
+    img = apply_contrast(img, settings["contrast"])
+    img = apply_light(img, settings["light"])
+    return img.convert("RGB")
+
+
+# [1차]: 프롬프트 텍스트 끝의 [render] 줄 아래에서 key=value 형식의 렌더 지시만 파싱해 dict 로 반환합니다.
+# [2차]: 프롬프트 설명 문장은 건너뛰고 "[render]" 표지판 아래에 적힌 "옵션=값" 메모만 쏙 뽑아옵니다.
+def parse_render_directives(prompt_text):
+    """프롬프트 파일 끝의 [render] 줄 아래에서 키=값 렌더 지시를 파싱한다."""
+    directives = {}
+    in_render = False
+    for raw_line in prompt_text.splitlines():
+        line = raw_line.strip()
+        if line == "[render]":
+            in_render = True
+            continue
+        if not in_render or not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        directives[key.strip()] = value.strip()
+    return directives
+
+
+# [1차]: 장면 번호 i(1~6)와 버전 번호 j(1~3)로부터 결정론적 시드(seed_base + i*10 + j)를 계산합니다.
+# [2차]: 아파트 동·층·호수처럼 절대 겹치지 않는 고유 주사위 시드 번호를 만들어냅니다.
+def compute_seed(seed_base, scene_index, version_index):
+    """요구사항의 고정 seed 식(seed_base + i * 10 + j)을 계산한다."""
+    return int(seed_base) + int(scene_index) * 10 + int(version_index)
+
+
+# [1차]: 브리프 JSON 파일을 UTF-8로 읽어 파싱된 리스트를 반환합니다.
+# [2차]: 6개 장면 설계도 장부(t01_briefs.json)를 열어 파이썬 리스트로 불러옵니다.
+def load_briefs(briefs_path):
+    """브리프 JSON 파일을 읽어 리스트로 반환한다."""
+    with open(briefs_path, "r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+# [1차]: 6개 장면 × 3개 버전 = 18개 후보 PNG 와 자산 매니페스트 JSON을 일괄 생성합니다.
+# [2차]: 6장면 × 3버전 이중 반복문을 돌며 18장의 그림을 모두 저장하고 출생신고서(매니페스트)까지 작성합니다.
+def generate_all(seed_base=4100, root=".", prompts_dir=None, briefs_path=None):
+    """후보 PNG 18개와 자산 매니페스트 JSON을 생성한다."""
+    root_path = Path(root)
+    cwd_path = Path(".")
+    p_dir = Path(prompts_dir) if prompts_dir is not None else (
+        root_path / "prompts" if (root_path / "prompts").is_dir() else cwd_path / "prompts"
+    )
+    b_path = Path(briefs_path) if briefs_path is not None else (
+        root_path / "fixtures" / "t01_briefs.json"
+        if (root_path / "fixtures" / "t01_briefs.json").is_file()
+        else cwd_path / "fixtures" / "t01_briefs.json"
+    )
+
+    briefs = load_briefs(b_path)
+    render_by_version = {}
+    for ver in PROMPT_VERSIONS:
+        prompt_file = p_dir / f"{ver}.txt"
+        render_by_version[ver] = parse_render_directives(prompt_file.read_text(encoding="utf-8"))
+
+    out_dir = root_path / "fixtures" / "t01_candidates"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    manifest = []
+    for scene_idx, brief in enumerate(briefs, start=1):
+        scene_id = brief["scene_id"]
+        purpose = brief["purpose"]
+        palette = purpose["palette"]
+        center_shape = purpose["center_shape"]
+        default_icons = purpose.get("icon_kinds", ["square", "circle"])
+
+        for ver_idx, ver in enumerate(PROMPT_VERSIONS, start=1):
+            asset_id = f"{scene_id}__prompt_{ver}"
+            seed = compute_seed(seed_base, scene_idx, ver_idx)
+            rng = random.Random(seed)
+            render_cfg = render_by_version[ver]
+
+            # [1차]: 공개 오류 샘플 1(scene_02 v1 크기 768x1024)과 3(scene_05 v2 첫 번째 아이콘 제외)을 분기 처리합니다.
+            # [2차]: 정해진 불량 테스트 후보 2건에만 각각 크기 축소와 아이콘 누락을 적용합니다.
+            size = (768, 1024) if asset_id == "scene_02__prompt_v1" else SIZE
+            icons = list(default_icons[1:]) if asset_id == "scene_05__prompt_v2" else list(default_icons)
+
+            img = render_candidate(
+                rng=rng,
+                palette=palette,
+                center_shape=center_shape,
+                icons=icons,
+                render=render_cfg,
+                size=size,
+            )
+
+            # [1차]: 공개 오류 샘플 2(scene_04 v1)에 금지 요소인 SAMPLE 워터마크를 그립니다.
+            # [2차]: 4번 장면 v1 후보에만 하단 'SAMPLE' 워터마크 도장을 찍어둡니다.
+            if asset_id == "scene_04__prompt_v1":
+                draw_watermark(img, text="SAMPLE")
+
+            rel_filename = f"fixtures/t01_candidates/{asset_id}.png"
+            out_file = out_dir / f"{asset_id}.png"
+            img.save(out_file, format="PNG")
+
+            manifest.append(
+                {
+                    "asset_id": asset_id,
+                    "scene_id": scene_id,
+                    "prompt_version": ver,
+                    "filename": rel_filename,
+                    "model": "public-mock-v1",
+                    "seed_or_request_id": str(seed),
+                    "generated_at": GENERATED_AT,
+                    "source": "public_procedural_rule",
+                    "license": "CC0-1.0",
+                    "render_directives": render_cfg,
+                    "expected_sample_issue": PUBLIC_ERROR_SAMPLES.get(asset_id),
+                }
+            )
+
+    manifest_path = root_path / "fixtures" / "t01_candidates_manifest.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(manifest_path, "w", encoding="utf-8") as fh:
+        json.dump(manifest, fh, ensure_ascii=False, indent=2)
+        fh.write("\n")
+
+    return manifest
+
+
+# [1차]: CLI 옵션(--seed-base, --root)을 파싱하는 함수입니다.
+# [2차]: 시드 시작값과 출력 폴더를 명령줄에서 바꿀 수 있게 옵션을 받아줍니다.
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description="공개 생성 규칙으로 후보 18개와 자산 매니페스트를 만든다")
+    parser.add_argument("--seed-base", type=int, default=4100, help="seed 식의 4100 자리")
+    parser.add_argument("--root", default=".", help="출력 폴더")
+    return parser.parse_args(argv)
+
+
+# [1차]: 스크립트 진입점으로 18개 후보를 생성하고 완료 요약을 출력합니다.
+# [2차]: 공장을 가동해 18장을 모두 찍어낸 뒤 몇 장을 만들었는지 보고합니다.
+def main(argv=None):
+    args = parse_args(argv)
+    manifest = generate_all(seed_base=args.seed_base, root=args.root)
+    print(f"후보 {len(manifest)}개 생성 완료 (seed-base={args.seed_base}, root={args.root})")
+
+
+if __name__ == "__main__":
+    main()
+
+################################################################################
+# FILE: scripts/check_t01_candidates.py
+################################################################################
+"""후보 이미지 파일 규격 자동 검사 스크립트
+
+fixtures/t01_candidates_manifest.json 에 기록된 각 후보 PNG 파일을 직접 열어
+형식(PNG), 해상도(1024x1024), 색상 모드(RGB/RGBA)를 검사하고
+reports/spec_check.json 에 결과를 기록한다.
+매니페스트의 expected_sample_issue 필드는 검사 입력으로 절대 사용하지 않는다.
+"""
+# [1차]: 명령줄 인자 파싱(argparse), JSON 입출력(json), 시스템 종료/인코딩(sys), 경로 객체(Path)를 임포트합니다.
+# [2차]: 터미널 옵션을 읽는 안내원, JSON 장부 리더기, 콘솔 인코딩 수리기, 파일 주소록 도구를 작업대에 꺼냅니다.
+import argparse
+import json
+import sys
+from pathlib import Path
+
+# [1차]: Pillow 라이브러리에서 이미지 로더(Image)와 손상 파일 예외(UnidentifiedImageError)를 임포트합니다.
+# [2차]: 사진 파일을 열어보는 돋보기와, 깨진 사진이 들어왔을 때 경보를 울리는 감지기를 가져옵니다.
+from PIL import Image, UnidentifiedImageError
+
+# [1차]: 표준 출력 스트림에 reconfigure 메서드가 있으면 UTF-8 인코딩으로 재설정합니다.
+# [2차]: Windows 파워쉘에서 한글 출력이 외계어로 깨지지 않도록 출력 통로를 UTF-8로 고정합니다.
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+
+# [1차]: 통과 기준 상수 — 파일 형식("PNG"), 해상도((1024, 1024)), 허용 색상 모드(("RGB", "RGBA"))를 정의합니다.
+# [2차]: 공장 입구 검측기에 "PNG 상자, 가로세로 1024mm, 컬러(RGB/RGBA)만 통과!"라는 합격 기준표를 붙입니다.
+REQUIRED_FORMAT = "PNG"
+REQUIRED_SIZE = (1024, 1024)
+ALLOWED_MODES = ("RGB", "RGBA")
+
+
+# [1차]: 단일 이미지 파일 경로를 받아 형식·크기·색상 모드를 검사하고 결과 딕셔너리를 반환하는 함수입니다.
+# [2차]: 상자 하나를 컨베이어 벨트 위에 올려놓고 레이저로 스캔해 합격/탈락 성적표를 찍어내는 함수입니다.
+def inspect_image_file(file_path):
+    """이미지 파일을 직접 열어 형식, 크기, 색상 모드를 검사하고 결과를 반환한다."""
+    # [1차]: 문자열 또는 Path 인자를 Path 객체로 정규화합니다.
+    # [2차]: 어떤 형태로 주소가 들어오든 다루기 쉬운 표준 파일 주소 객체로 바꿉니다.
+    path = Path(file_path)
+    # [1차]: 대상 경로에 실제 파일이 존재하지 않으면 누락 플래그(missing=True)와 사유를 즉시 반환합니다.
+    # [2차]: 상자가 아예 벨트 위에 없으면 "물건 없음(missing_file)" 보고서를 바로 돌려줍니다.
+    if not path.is_file():
+        return {
+            "missing": True,
+            "spec_pass": False,
+            "reasons": ["missing_file"],
+            "format": None,
+            "size": None,
+            "mode": None,
+        }
+
+    # [1차]: try/except 블록으로 이미지를 열고 load()로 픽셀 디코딩까지 검증해 손상 파일을 방어합니다.
+    # [2차]: 겉표지만 보지 않고 실제 내용물까지 끝까지 열어보되, 깨진 파일이어도 프로그램이 뻗지 않게 안전망을 칩니다.
+    try:
+        with Image.open(path) as img:
+            img.load()
+            fmt = img.format
+            size = tuple(img.size)
+            mode = img.mode
+    except (UnidentifiedImageError, OSError):
+        return {
+            "missing": False,
+            "spec_pass": False,
+            "reasons": ["format_mismatch"],
+            "format": None,
+            "size": None,
+            "mode": None,
+        }
+
+    # [1차]: 빈 리스트 reasons 에 형식, 크기, 색상 모드 불일치 사유를 순서대로 누적합니다.
+    # [2차]: 불합격 사유를 적을 빈 메모지를 꺼내어 어긋난 항목마다 하나씩 도장을 찍습니다.
+    reasons = []
+    if fmt != REQUIRED_FORMAT:
+        reasons.append("format_mismatch")
+    if size != REQUIRED_SIZE:
+        reasons.append("size_mismatch")
+    if mode not in ALLOWED_MODES:
+        reasons.append("mode_mismatch")
+
+    # [1차]: 탈락 사유가 0개이면 spec_pass=True 로 설정하고 검사 메타데이터를 딕셔너리로 반환합니다.
+    # [2차]: 메모지가 깨끗이 비어 있으면 합격(True), 하나라도 적혀 있으면 탈락(False) 성적표를 반환합니다.
+    return {
+        "missing": False,
+        "spec_pass": len(reasons) == 0,
+        "reasons": reasons,
+        "format": fmt,
+        "size": list(size),
+        "mode": mode,
+    }
+
+
+# [1차]: 기준 폴더(root) 아래의 매니페스트를 읽어 전 후보의 규격을 검사하고 reports/spec_check.json 에 저장합니다.
+# [2차]: 창고 출고 목록(매니페스트)을 보고 18개 상자를 차례대로 검사한 뒤 최종 성적표를 JSON 파일로 출력합니다.
+def run_spec_check(root="."):
+    """기준 폴더 아래의 후보 18건 규격을 검사하고 reports/spec_check.json 을 저장한다."""
+    root_path = Path(root)
+    manifest_path = root_path / "fixtures" / "t01_candidates_manifest.json"
+    # [1차]: 매니페스트 자체가 없으면 구조 오류([Fail])를 출력하고 종료 코드 1을 반환합니다.
+    # [2차]: 검사할 물건 목록표 자체가 없으면 검사를 시작할 수 없으니 경보(종료코드 1)를 울립니다.
+    if not manifest_path.is_file():
+        print(f"[Fail] 누락 파일 {manifest_path.as_posix()}")
+        return [], 1
+
+    # [1차]: UTF-8로 매니페스트 JSON 배열을 파싱합니다.
+    # [2차]: 한글이 깨지지 않게 UTF-8로 물건 목록표를 읽어 리스트로 펼칩니다.
+    with open(manifest_path, "r", encoding="utf-8") as fh:
+        manifest = json.load(fh)
+
+    # [1차]: 검사 결과 목록과 통과/탈락/누락 카운터를 0으로 초기화합니다.
+    # [2차]: 전체 성적표 묶음과 합격·불합격·실종 상자 개수를 셀 계수기를 0으로 맞춥니다.
+    results = []
+    pass_count = 0
+    reject_count = 0
+    missing_count = 0
+
+    # [1차]: 매니페스트의 각 레코드를 순회하며 실제 파일 경로를 검사합니다.
+    # [2차]: 목록표의 첫 번째 후보부터 마지막 후보까지 한 개씩 컨베이어 벨트에 올립니다.
+    for entry in manifest:
+        asset_id = entry["asset_id"]
+        rel_filename = entry["filename"]
+        img_path = root_path / rel_filename
+        info = inspect_image_file(img_path)
+
+        # [1차]: JSON 보고서에 저장할 후보별 규격 판정 레코드를 구성합니다.
+        # [2차]: 이 후보의 이름표, 합격 여부, 탈락 사유, 실제 크기·모드를 한 장의 카드로 정리합니다.
+        record = {
+            "asset_id": asset_id,
+            "filename": rel_filename,
+            "spec_pass": info["spec_pass"],
+            "reasons": info["reasons"],
+            "format": info["format"],
+            "size": info["size"],
+            "mode": info["mode"],
+        }
+        results.append(record)
+
+        # [1차]: 누락 파일은 [Fail]로 출력하고 pass/reject 집계에서 제외하며, 정상 파일은 [Pass]/[Reject]로 집계합니다.
+        # [2차]: 아예 없어진 파일은 빨간 경보([Fail])만 띄우고, 정상적으로 검사한 파일만 통과/탈락 개수에 더합니다.
+        if info["missing"]:
+            missing_count += 1
+            print(f"[Fail] 누락 파일 {rel_filename}")
+        elif info["spec_pass"]:
+            pass_count += 1
+            print(f"[Pass] {asset_id}")
+        else:
+            reject_count += 1
+            reason_str = " ".join(info["reasons"])
+            print(f"[Reject] {asset_id} {reason_str}")
+
+    # [1차]: reports/ 디렉터리를 자동 생성하고 spec_check.json 을 들여쓰기 2칸 UTF-8로 저장합니다.
+    # [2차]: 보고서 폴더가 없으면 만들고, 사람이 읽기 좋은 깔끔한 JSON 성적표를 저장합니다.
+    report_path = root_path / "reports" / "spec_check.json"
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(report_path, "w", encoding="utf-8") as fh:
+        json.dump(results, fh, ensure_ascii=False, indent=2)
+        fh.write("\n")
+
+    # [1차]: 전체 후보 수, 통과 수, 탈락 수를 요약 출력하고 누락 파일이 있을 때만 종료 코드 1을 반환합니다.
+    # [2차]: 최종 성적 요약을 화면에 띄우며, 단순 규격 탈락은 정상 종료(0)하고 파일 실종 때만 에러(1)를 알립니다.
+    print(f"후보 {len(manifest)} / 규격 통과 {pass_count} / 규격 탈락 {reject_count}")
+    return results, (1 if missing_count > 0 else 0)
+
+
+# [1차]: CLI 인자(--root)를 정의하고 파싱하는 함수입니다.
+# [2차]: 사용자가 "--root 다른폴더"처럼 기준 폴더를 바꿀 수 있게 옵션을 받아줍니다.
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description="후보 PNG 파일의 형식, 크기, 색상 모드를 자동 검사한다")
+    parser.add_argument("--root", default=".", help="기준 폴더")
+    return parser.parse_args(argv)
+
+
+# [1차]: 스크립트 진입점으로 인자를 파싱하고 검사 실행 후 오류 코드가 0이 아니면 sys.exit()로 종료합니다.
+# [2차]: 프로그램을 시작하면 검사기를 돌리고, 심각한 누락 오류가 있을 때만 에러 코드로 종료합니다.
+def main(argv=None):
+    args = parse_args(argv)
+    _, exit_code = run_spec_check(root=args.root)
+    if exit_code != 0:
+        sys.exit(exit_code)
+
+
+# [1차]: 이 파일이 직접 실행될 때만 main()을 호출하고, 모듈로 임포트될 때는 실행하지 않습니다.
+# [2차]: 테스트 코드가 함수를 빌려 쓸 때는 자동으로 실행되지 않게 막아주는 파이썬 표준 안전장치입니다.
+if __name__ == "__main__":
+    main()
+
+################################################################################
+# FILE: scripts/review_t01_candidates.py
+################################################################################
+"""후보 검수 및 최종 선별 스크립트
+
+규격 검사 결과(reports/spec_check.json)와 검수 기록(reviews/review_records.json)을
+합쳐 4대 조건(규격, 필수 요소, 금지 요소, 스타일 합격선)으로 후보를 판정하고,
+장면별 최종 1개 이미지를 --final-dir 로 바이트 동일하게 복사한다.
+--compute-metrics 옵션을 주면 픽셀 기반 코드 판정 지표(palette, lighting)를
+계산하여 review_records.json 의 style_metrics 와 style_scores 에 반영한다.
+"""
+# [1차]: CLI 파서(argparse), JSON(json), 수학(math), 파일 복사(shutil), 시스템(sys), 경로(Path)를 임포트합니다.
+# [2차]: 심사위원장이 쓸 계산기(math), 복사기(shutil), 성적표 리더기(json)를 준비합니다.
+import argparse
+import json
+import math
+import shutil
+import sys
+from pathlib import Path
+
+# [1차]: 픽셀 지표 계산을 위해 Pillow Image 클래스를 임포트합니다.
+# [2차]: 사진 속 점(픽셀) 하나하나의 색깔과 밝기를 읽어내는 돋보기를 꺼냅니다.
+from PIL import Image
+
+# [1차]: Windows 콘솔 한글 깨짐 방지를 위해 표준 출력을 UTF-8로 설정합니다.
+# [2차]: 터미널 출력 통로를 UTF-8로 맞춰 한글 판정 결과가 깔끔히 보이게 합니다.
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+
+# [1차]: 팔레트 RGB 유클리드 거리 허용 임계치(105.0)와 동점 처리용 버전 우선순위 사전을 상수로 정의합니다.
+# [2차]: "지정 색에서 거리 105 이내면 같은 색조로 인정" 기준과 "v3 > v2 > v1" 버전 서열표입니다.
+PALETTE_DIST_THRESHOLD = 105.0
+VERSION_ORDER = {"v1": 1, "v2": 2, "v3": 3}
+
+
+# [1차]: '#RRGGBB' 16진수 문자열을 (R, G, B) 정수 튜플로 변환합니다.
+# [2차]: 웹 색상 코드를 빨강·초록·파랑 3개 숫자로 번역합니다.
+def hex_to_rgb(code):
+    """'#RRGGBB' 문자열을 (R, G, B) 정수 튜플로 변환한다."""
+    code = code.lstrip("#")
+    return tuple(int(code[i:i + 2], 16) for i in (0, 2, 4))
+
+
+# [1차]: 약 16,384개 균일 표본 픽셀에 대해 브리프 2색과의 최소 RGB 유클리드 거리가 임계치 이내인 비율과 0~2점을 계산합니다.
+# [2차]: 사진에서 16,384개 점을 골고루 뽑아 지정 물감 2색과 얼마나 가까운지 비율을 재고 0~2점 성적을 매깁니다.
+def compute_palette_metric(img, palette_hex):
+    """브리프 팔레트 2색 중 가까운 색과의 RGB 유클리드 거리가 임계치 이내인 픽셀 비율을 계산한다."""
+    rgb_img = img.convert("RGB")
+    targets = [hex_to_rgb(c) for c in palette_hex]
+    pixels = list(rgb_img.getdata())
+    step = max(1, len(pixels) // 16384)
+    sampled = pixels[::step]
+    matched = 0
+    for r, g, b in sampled:
+        min_dist = min(
+            math.sqrt((r - tr) ** 2 + (g - tg) ** 2 + (b - tb) ** 2)
+            for tr, tg, tb in targets
+        )
+        if min_dist <= PALETTE_DIST_THRESHOLD:
+            matched += 1
+    ratio = matched / max(len(sampled), 1)
+    if ratio >= 0.85:
+        score = 2
+    elif ratio >= 0.65:
+        score = 1
+    else:
+        score = 0
+    return round(ratio, 4), score
+
+
+# [1차]: 흑백 휘도 이미지의 좌상단(1/3×1/3)과 우상단(1/3×1/3) 평균 밝기 차이를 구해 수직 그라데이션 영향을 제거합니다.
+# [2차]: 윗줄 왼쪽 칸과 오른쪽 칸의 밝기를 비교해 위→아래 배경 변화는 없애고 순수 좌상단 조명 세기만 잽니다.
+def compute_lighting_metric(img):
+    """좌상단(1/3x1/3)과 우상단(1/3x1/3) 평균 휘도 차이로 수직 그라데이션 영향을 제거한 좌상단 조명 강도를 계산한다."""
+    gray = img.convert("L")
+    w, h = gray.size
+    tl_crop = gray.crop((0, 0, w // 3, h // 3))
+    tr_crop = gray.crop((2 * w // 3, 0, w, h // 3))
+
+    tl_pixels = list(tl_crop.getdata())[::16]
+    tr_pixels = list(tr_crop.getdata())[::16]
+    tl_mean = sum(tl_pixels) / max(len(tl_pixels), 1)
+    tr_mean = sum(tr_pixels) / max(len(tr_pixels), 1)
+    diff = tl_mean - tr_mean
+
+    if diff >= 25.0:
+        score = 2
+    elif diff >= 10.0:
+        score = 1
+    else:
+        score = 0
+    return round(diff, 2), score
+
+
+# [1차]: 매니페스트의 18개 후보 PNG 를 순회하며 코드 판정 지표(palette, lighting)와 점수를 일괄 계산합니다.
+# [2차]: 18장 사진 전부를 색감·조명 측정기에 통과시켜 정량 성적표 딕셔너리를 만듭니다.
+def compute_code_style_metrics(root="."):
+    """후보 18건 전체에 대해 palette, lighting 픽셀 지표를 계산해 dict 로 반환한다."""
+    root_path = Path(root)
+    briefs = json.loads((root_path / "fixtures" / "t01_briefs.json").read_text(encoding="utf-8"))
+    manifest = json.loads((root_path / "fixtures" / "t01_candidates_manifest.json").read_text(encoding="utf-8"))
+    palette_by_scene = {b["scene_id"]: b["purpose"]["palette"] for b in briefs}
+
+    computed = {}
+    for entry in manifest:
+        asset_id = entry["asset_id"]
+        scene_id = entry["scene_id"]
+        img_path = root_path / entry["filename"]
+        with Image.open(img_path) as img:
+            pal_ratio, pal_score = compute_palette_metric(img, palette_by_scene[scene_id])
+            light_diff, light_score = compute_lighting_metric(img)
+        computed[asset_id] = {
+            "style_metrics": {
+                "palette": pal_ratio,
+                "lighting": light_diff,
+            },
+            "code_scores": {
+                "palette": pal_score,
+                "lighting": light_score,
+            },
+        }
+    return computed
+
+
+# [1차]: 계산된 코드 판정 지표와 점수를 기존 reviews/review_records.json 에 병합해 저장합니다.
+# [2차]: 기계가 잰 최신 점수를 사람 심사 기록부에 자동으로 덮어써 동기화합니다.
+def sync_metrics_into_records(root="."):
+    """계산한 코드 판정 지표와 점수를 reviews/review_records.json 에 반영한다."""
+    root_path = Path(root)
+    records_path = root_path / "reviews" / "review_records.json"
+    records = json.loads(records_path.read_text(encoding="utf-8"))
+    computed = compute_code_style_metrics(root=root)
+
+    for rec in records:
+        aid = rec["asset_id"]
+        if aid in computed:
+            rec["style_metrics"] = computed[aid]["style_metrics"]
+            rec["style_scores"]["palette"] = computed[aid]["code_scores"]["palette"]
+            rec["style_scores"]["lighting"] = computed[aid]["code_scores"]["lighting"]
+
+    records_path.write_text(
+        json.dumps(records, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return records
+
+
+# [1차]: 프롬프트 버전 문자열("v1"~"v3")을 숫자 순위(1~3)로 변환합니다.
+# [2차]: 동점 비교를 위해 버전 이름표를 숫자 서열로 바꿉니다.
+def _version_rank(prompt_version):
+    return VERSION_ORDER.get(prompt_version, 0)
+
+
+# [1차]: 후보의 4대 조건 통과 여부와 판정(select/reject/regenerate)을 바탕으로 한국어 근거 한 문장을 조합합니다.
+# [2차]: "왜 뽑혔는지 / 왜 떨어졌는지"를 심사 결과표에 적을 깔끔한 한 줄 요약 문장으로 만들어줍니다.
+def build_rationale(spec_pass, spec_reasons, req_ok, req_met_cnt, req_total,
+                    forb_ok, forbidden_found, style_ok, style_score, style_min, decision):
+    """후보별 판정 근거 한 문장을 생성한다."""
+    if decision == "select":
+        return (
+            f"규격 통과, 필수 요소 {req_met_cnt}/{req_total}, 금지 요소 0건, "
+            f"스타일 {style_score}점(합격선 {style_min}점 이상)으로 장면 최고 후보 선정."
+        )
+    failures = []
+    if not spec_pass:
+        failures.append(f"규격 불일치({', '.join(spec_reasons)})")
+    if not req_ok:
+        failures.append(f"필수 요소 누락({req_met_cnt}/{req_total})")
+    if not forb_ok:
+        failures.append(f"금지 요소 발견({', '.join(forbidden_found)})")
+    if not style_ok:
+        failures.append(f"스타일 합계 미달({style_score}<{style_min})")
+    if failures:
+        prefix = "재생성 대상" if decision == "regenerate" else "탈락"
+        return f"{prefix}: " + "; ".join(failures) + "."
+    return (
+        f"4대 조건은 충족했으나(스타일 {style_score}점) 동일 장면 내 더 높은 우선순위 후보가 선정되어 탈락."
+    )
+
+
+# [1차]: 규격 검사 결과와 검수 기록을 통합 평가해 장면별 최종 1개를 복사하고 요약 JSON 및 종료 코드를 반환합니다.
+# [2차]: 모든 심사표를 합쳐 장면별 1등 6장을 최종 폴더로 복사하고, 합격자가 없는 장면이 있으면 경보(종료코드 1)를 울립니다.
+def run_review(root=".", style_min=6, output_path=None, final_dir=None, compute_metrics=False):
+    """후보 18건을 검수·선별하고 요약 JSON과 최종 이미지를 저장한다."""
+    root_path = Path(root)
+    if compute_metrics:
+        sync_metrics_into_records(root=root)
+
+    manifest = json.loads((root_path / "fixtures" / "t01_candidates_manifest.json").read_text(encoding="utf-8"))
+    spec_list = json.loads((root_path / "reports" / "spec_check.json").read_text(encoding="utf-8"))
+    review_list = json.loads((root_path / "reviews" / "review_records.json").read_text(encoding="utf-8"))
+
+    spec_by_id = {item["asset_id"]: item for item in spec_list}
+    review_by_id = {item["asset_id"]: item for item in review_list}
+
+    evaluated = []
+    by_scene = {}
+
+    # [1차]: 각 후보의 규격·필수·금지·스타일 4대 조건 통과 여부를 계산하고 장면별로 그룹화합니다.
+    # [2차]: 18개 후보 각각에 대해 4개 합격 관문을 통과했는지 채점한 뒤, 6개 장면 조별로 나눕니다.
+    for entry in manifest:
+        aid = entry["asset_id"]
+        sid = entry["scene_id"]
+        ver = entry["prompt_version"]
+        spec = spec_by_id[aid]
+        rev = review_by_id[aid]
+
+        spec_pass = bool(spec["spec_pass"])
+        spec_reasons = list(spec.get("reasons", []))
+        req_met = list(rev["required_met"])
+        req_total = int(rev["required_total"])
+        req_ok = len(req_met) == req_total
+        forbidden_found = list(rev["forbidden_found"])
+        forb_ok = len(forbidden_found) == 0
+
+        scores = rev["style_scores"]
+        style_score = int(scores["palette"]) + int(scores["lighting"]) + int(scores["density"]) + int(scores["texture"])
+        style_ok = style_score >= int(style_min)
+        eligible = spec_pass and req_ok and forb_ok and style_ok
+
+        item = {
+            "asset_id": aid,
+            "scene_id": sid,
+            "prompt_version": ver,
+            "filename": entry["filename"],
+            "spec_pass": spec_pass,
+            "spec_reasons": spec_reasons,
+            "required_met_count": len(req_met),
+            "required_total": req_total,
+            "required_pass": req_ok,
+            "forbidden_found": forbidden_found,
+            "forbidden_pass": forb_ok,
+            "style_scores": scores,
+            "style_metrics": rev.get("style_metrics", {}),
+            "style_score": style_score,
+            "style_pass": style_ok,
+            "eligible": eligible,
+        }
+        evaluated.append(item)
+        by_scene.setdefault(sid, []).append(item)
+
+    selected_by_scene = {}
+    regenerate_scenes = set()
+
+    # [1차]: 장면별 합격 후보를 4단계 결정론적 타이 브레이커로 정렬해 1위를 선정하고, 합격자가 없으면 재생성 대상에 추가합니다.
+    # [2차]: 각 조에서 합격자만 추려 총점→버전→팔레트→이름순으로 1등을 뽑고, 전원 탈락한 조는 재생성 명단에 올립니다.
+    for sid, items in sorted(by_scene.items()):
+        passing = [it for it in items if it["eligible"]]
+        if not passing:
+            regenerate_scenes.add(sid)
+            continue
+        passing.sort(
+            key=lambda it: (
+                -it["style_score"],
+                -_version_rank(it["prompt_version"]),
+                -float(it["style_metrics"].get("palette", 0.0)),
+                it["asset_id"],
+            )
+        )
+        selected_by_scene[sid] = passing[0]["asset_id"]
+
+    # [1차]: 최종 출력 폴더를 준비하고 이전 실행의 잔여 PNG 를 정리한 뒤 새로 선정된 이미지를 복사합니다.
+    # [2차]: 시상대 폴더를 깨끗이 비워 옛날 수상작이 섞이지 않게 한 뒤 새 최종 6장을 바이트 그대로 복사합니다.
+    final_out_dir = Path(final_dir) if final_dir is not None else (root_path / "outputs" / "final")
+    final_out_dir.mkdir(parents=True, exist_ok=True)
+    for stale in final_out_dir.glob("*.png"):
+        stale.unlink()
+
+    summary_candidates = []
+    spec_fail_cnt = 0
+    forb_fail_cnt = 0
+    req_fail_cnt = 0
+    style_fail_cnt = 0
+
+    for item in evaluated:
+        aid = item["asset_id"]
+        sid = item["scene_id"]
+        if not item["spec_pass"]:
+            spec_fail_cnt += 1
+        if not item["forbidden_pass"]:
+            forb_fail_cnt += 1
+        if not item["required_pass"]:
+            req_fail_cnt += 1
+        if not item["style_pass"]:
+            style_fail_cnt += 1
+
+        if sid in regenerate_scenes:
+            decision = "regenerate"
+        elif selected_by_scene.get(sid) == aid:
+            decision = "select"
+            src = root_path / item["filename"]
+            dst = final_out_dir / f"{aid}.png"
+            shutil.copyfile(src, dst)
+        else:
+            decision = "reject"
+
+        rationale = build_rationale(
+            item["spec_pass"],
+            item["spec_reasons"],
+            item["required_pass"],
+            item["required_met_count"],
+            item["required_total"],
+            item["forbidden_pass"],
+            item["forbidden_found"],
+            item["style_pass"],
+            item["style_score"],
+            style_min,
+            decision,
+        )
+
+        summary_candidates.append(
+            {
+                "asset_id": aid,
+                "scene_id": sid,
+                "prompt_version": item["prompt_version"],
+                "spec_pass": item["spec_pass"],
+                "required_pass": item["required_pass"],
+                "forbidden_pass": item["forbidden_pass"],
+                "style_pass": item["style_pass"],
+                "style_score": item["style_score"],
+                "decision": decision,
+                "rationale": rationale,
+            }
+        )
+
+        spec_lbl = "pass" if item["spec_pass"] else "fail"
+        forb_lbl = "none" if item["forbidden_pass"] else ",".join(item["forbidden_found"])
+        print(
+            f"asset_id: {aid} spec_check: {spec_lbl} "
+            f"required_elements: {item['required_met_count']}/{item['required_total']} "
+            f"forbidden_elements: {forb_lbl} style_score: {item['style_score']}/8 "
+            f"decision: {decision}"
+        )
+
+    summary = {
+        "style_min": int(style_min),
+        "selected_count": len(selected_by_scene),
+        "regenerate_scenes": sorted(regenerate_scenes),
+        "selected_by_scene": selected_by_scene,
+        "candidates": summary_candidates,
+    }
+
+    summary_out = Path(output_path) if output_path is not None else (root_path / "reports" / "review_summary.json")
+    summary_out.parent.mkdir(parents=True, exist_ok=True)
+    summary_out.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    print(
+        f"후보 {len(evaluated)} / 규격 탈락 {spec_fail_cnt} / 금지 요소 탈락 {forb_fail_cnt} / "
+        f"필수 요소 누락 {req_fail_cnt} / 스타일 합계 미달 {style_fail_cnt} / 최종 {len(selected_by_scene)}"
+    )
+
+    exit_code = 1 if regenerate_scenes else 0
+    return summary, exit_code
+
+
+# [1차]: CLI 옵션(--root, --style-min, --output, --final-dir, --compute-metrics)을 정의하고 파싱합니다.
+# [2차]: 합격선을 6에서 7로 바꾸거나 다른 폴더에 저장할 수 있게 터미널 옵션을 받아줍니다.
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description="후보 18건을 검수·선별하고 최종 6개를 복사한다")
+    parser.add_argument("--root", default=".", help="기준 폴더")
+    parser.add_argument("--style-min", type=int, default=6, help="스타일 합계 합격선")
+    parser.add_argument("--output", default=None, help="요약 JSON 저장 경로 (기본: <root>/reports/review_summary.json)")
+    parser.add_argument("--final-dir", default=None, help="최종 이미지 저장 폴더 (기본: <root>/outputs/final)")
+    parser.add_argument("--compute-metrics", action="store_true", help="픽셀 지표 계산 결과를 review_records.json 에 반영")
+    return parser.parse_args(argv)
+
+
+# [1차]: 스크립트 진입점으로 검수·선별을 실행하고 재생성 대상이 있으면 종료 코드 1로 종료합니다.
+# [2차]: 심사를 실행한 뒤 빈 자리가 생긴 장면이 있으면 에러 코드(1)를 울려 재생성을 요청합니다.
+def main(argv=None):
+    args = parse_args(argv)
+    _, exit_code = run_review(
+        root=args.root,
+        style_min=args.style_min,
+        output_path=args.output,
+        final_dir=args.final_dir,
+        compute_metrics=args.compute_metrics,
+    )
+    if exit_code != 0:
+        sys.exit(exit_code)
+
+
+if __name__ == "__main__":
+    main()
+
+################################################################################
+# FILE: scripts/validate_t01_package.py
+################################################################################
+"""제출 패키지 무결성 검증 스크립트
+
+브리프, 프롬프트, 후보 18개와 매니페스트, 최종 6개와 바이트 동일성 및 평균 점수,
+품질 보고서 5개 절과 실패 분석 표를 일괄 검증한다.
+어긋난 항목이 하나라도 있으면 [Fail]을 출력하고 종료 코드 1로 종료한다.
+"""
+# [1차]: CLI 인자(argparse), 암호학적 해시(hashlib), JSON(json), 정규표현식(re), 시스템(sys), 경로(Path)를 임포트합니다.
+# [2차]: 감사관이 사용할 지문 감식기(hashlib), 패턴 돋보기(re), 서류 리더기(json)를 모두 꺼냅니다.
+import argparse
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+# [1차]: Windows 콘솔 한글 깨짐 방지를 위해 표준 출력을 UTF-8로 재설정합니다.
+# [2차]: 터미널 출력 통로를 UTF-8로 맞춰 한글 검증 메시지가 깔끔하게 보이도록 합니다.
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+
+# [1차]: 브리프 필수 5개 키, 프롬프트 허용 변수 집합, 보고서 필수 5개 절, 버전 목록, 최종 평균 최소 기준(7.0)을 상수로 고정합니다.
+# [2차]: 감사관이 들고 다닐 5가지 체크리스트 기준표를 미리 인쇄해 둡니다.
+REQUIRED_BRIEF_FIELDS = ("scene_id", "purpose", "required_elements", "forbidden_elements", "style_rules")
+ALLOWED_PROMPT_VARS = {
+    "scene_id",
+    "theme",
+    "palette",
+    "center_shape",
+    "required_elements",
+    "forbidden_elements",
+    "style_palette",
+    "style_lighting",
+    "style_density",
+    "style_texture",
+}
+REQUIRED_REPORT_SECTIONS = (
+    "## 검수 기준",
+    "## 버전 비교",
+    "## 선택 근거",
+    "## 실패 분석",
+    "## AI 제안 검증",
+)
+PROMPT_VERSIONS = ("v1", "v2", "v3")
+FINAL_AVG_MIN = 7.0
+
+
+# [1차]: 파일을 64KB 청크 단위로 읽어 SHA-256 16진수 해시 문자열을 계산합니다.
+# [2차]: 대용량 파일도 메모리 부담 없이 64KB 숟가락으로 퍼 읽어 64자리 고유 디지털 지문을 뽑아냅니다.
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+# [1차]: 프롬프트 본문([render] 이전 영역)에서 중괄호 변수명({var})을 정규표현식으로 모두 추출해 집합으로 반환합니다.
+# [2차]: 프롬프트 문서에서 "[render]" 윗부분만 잘라내어 `{변수이름}` 빈칸들이 무엇인지 전부 수집합니다.
+def _extract_prompt_vars(text):
+    body = text.split("[render]", 1)[0]
+    return set(re.findall(r"\{([A-Za-z0-9_]+)\}", body))
+
+
+# [1차]: 품질 보고서 마크다운 텍스트의 `## 실패 분석` 절 아래에 있는 표 데이터 행을 파싱해 리스트로 반환합니다.
+# [2차]: 보고서에서 '## 실패 분석' 챕터만 오려낸 뒤, 표의 제목줄과 구분선(---)을 뺀 진짜 실패 사례 줄만 모아옵니다.
+def _parse_failure_table(report_text):
+    """## 실패 분석 절 아래의 마크다운 표 데이터 행을 파싱한다."""
+    marker = "## 실패 분석"
+    if marker not in report_text:
+        return []
+    after = report_text.split(marker, 1)[1]
+    next_sec = re.search(r"\n##\s+", after)
+    section = after[:next_sec.start()] if next_sec else after
+
+    rows = []
+    for line in section.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("|") or not stripped.endswith("|"):
+            continue
+        cells = [c.strip() for c in stripped.strip("|").split("|")]
+        if len(cells) < 4:
+            continue
+        if cells[0].lower() == "asset_id" or all(set(c) <= set("-: ") for c in cells):
+            continue
+        rows.append(cells)
+    return rows
+
+
+# [1차]: 제출 패키지 5대 영역을 순차 검증하고 (전체 통과 여부, 출력 메시지 리스트) 튜플을 반환합니다.
+# [2차]: 브리프 → 프롬프트 → 후보 18장 → 최종 6장 → 품질 보고서 5관문을 차례로 심사해 최종 합격 도장을 찍습니다.
+def validate_package(root=".", style_min=6):
+    """제출 패키지 5대 항목을 검증하고 (passed, messages) 를 반환한다."""
+    root_path = Path(root)
+    failures = []
+    messages = []
+
+    # [1차]: [관문 1] fixtures/t01_briefs.json 존재 여부, 6건 고유 scene_id, 필수 필드 5개 포함 여부를 검증합니다.
+    # [2차]: 1관문! 6개 장면의 설계도가 빠짐없이 있고 이름표가 중복되지 않았는지 확인합니다.
+    briefs_path = root_path / "fixtures" / "t01_briefs.json"
+    briefs = []
+    if not briefs_path.is_file():
+        failures.append("브리프 파일 누락: fixtures/t01_briefs.json")
+    else:
+        briefs = json.loads(briefs_path.read_text(encoding="utf-8"))
+        scene_ids = [b.get("scene_id") for b in briefs]
+        if len(briefs) != 6 or len(set(scene_ids)) != 6:
+            failures.append(f"브리프 6건/고유 장면 ID 조건 미충족 (현재 {len(briefs)}건)")
+        elif not all(all(k in b for k in REQUIRED_BRIEF_FIELDS) for b in briefs):
+            failures.append("브리프 필수 필드 5개 누락")
+        else:
+            messages.append("[Pass] 브리프 6건 · 장면 ID 고유 · 필드 5개")
+
+    # [1차]: [관문 2] prompts/v1~v3.txt 존재, 허용된 브리프 변수만 사용 여부, CHANGES.md 비어있지 않음을 검증합니다.
+    # [2차]: 2관문! 프롬프트 3종이 설계도에 없는 엉뚱한 변수를 쓰지 않았고, 변경 이력서(CHANGES.md)가 있는지 확인합니다.
+    prompt_ok = True
+    for ver in PROMPT_VERSIONS:
+        pfile = root_path / "prompts" / f"{ver}.txt"
+        if not pfile.is_file():
+            failures.append(f"프롬프트 파일 누락: prompts/{ver}.txt")
+            prompt_ok = False
+            continue
+        used_vars = _extract_prompt_vars(pfile.read_text(encoding="utf-8"))
+        invalid_vars = used_vars - ALLOWED_PROMPT_VARS
+        if invalid_vars:
+            failures.append(f"prompts/{ver}.txt 에 허용되지 않은 변수 포함: {sorted(invalid_vars)}")
+            prompt_ok = False
+    changes_path = root_path / "prompts" / "CHANGES.md"
+    if not changes_path.is_file() or not changes_path.read_text(encoding="utf-8").strip():
+        failures.append("prompts/CHANGES.md 누락 또는 비어 있음")
+        prompt_ok = False
+    if prompt_ok:
+        messages.append("[Pass] 프롬프트 3개 버전 · 브리프 변수만 사용 · CHANGES.md")
+
+    # [1차]: [관문 3] 후보 PNG 18개와 매니페스트 18건의 1:1 파일명 일치, 출처 및 라이선스(CC0-1.0) 기입 여부를 검증합니다.
+    # [2차]: 3관문! 실제 그림 18장과 출생신고서(매니페스트) 18건이 정확히 짝이 맞고 CC0-1.0 저작권이 적혀 있는지 확인합니다.
+    manifest_path = root_path / "fixtures" / "t01_candidates_manifest.json"
+    cand_dir = root_path / "fixtures" / "t01_candidates"
+    manifest = []
+    cand_ok = True
+    if not manifest_path.is_file() or not cand_dir.is_dir():
+        failures.append("후보 폴더 또는 매니페스트 누락")
+        cand_ok = False
+    else:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        png_files = sorted(p.name for p in cand_dir.glob("*.png"))
+        manifest_names = sorted(Path(m["filename"]).name for m in manifest)
+        if len(manifest) != 18 or len(png_files) != 18 or png_files != manifest_names:
+            failures.append(f"후보 PNG({len(png_files)})와 매니페스트({len(manifest)}) 1:1 불일치")
+            cand_ok = False
+        for m in manifest:
+            if not m.get("source") or m.get("license") != "CC0-1.0":
+                failures.append(f"{m.get('asset_id')} 출처 또는 라이선스(CC0-1.0) 누락")
+                cand_ok = False
+                break
+    if cand_ok:
+        messages.append("[Pass] 후보 18개 · 매니페스트 18건 일대일 · 출처와 라이선스")
+
+    # [1차]: [관문 4] outputs/final/ 6개 PNG 의 SHA-256 바이트 동일성, 4대 조건, 6개 장면 커버리지, 평균 점수 >= 7.0을 검증합니다.
+    # [2차]: 4관문! 최종 6장이 원본 후보와 1바이트도 안 틀리고(SHA-256 일치), 6장면 모두 1장씩 뽑혔으며, 평균 7점 이상인지 확인합니다.
+    final_dir = root_path / "outputs" / "final"
+    summary_path = root_path / "reports" / "review_summary.json"
+    final_ok = True
+    final_pngs = sorted(final_dir.glob("*.png")) if final_dir.is_dir() else []
+    if len(final_pngs) != 6 or not summary_path.is_file():
+        failures.append(f"최종 PNG 6개 또는 review_summary.json 누락 (현재 {len(final_pngs)}개)")
+        final_ok = False
+    else:
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        cand_by_id = {c["asset_id"]: c for c in summary.get("candidates", [])}
+        manifest_by_id = {m["asset_id"]: m for m in manifest}
+        seen_scenes = set()
+        scores = []
+        for fpng in final_pngs:
+            aid = fpng.stem
+            if aid not in cand_by_id or aid not in manifest_by_id:
+                failures.append(f"최종 이미지 {aid} 가 요약/매니페스트에 없음")
+                final_ok = False
+                continue
+            c = cand_by_id[aid]
+            src_png = root_path / manifest_by_id[aid]["filename"]
+            if not src_png.is_file() or _sha256(fpng) != _sha256(src_png):
+                failures.append(f"최종 이미지 {aid} 가 후보 파일과 바이트 불일치")
+                final_ok = False
+            if c.get("decision") != "select":
+                failures.append(f"최종 이미지 {aid} 판정이 select 가 아님")
+                final_ok = False
+            if not (c.get("spec_pass") and c.get("required_pass") and c.get("forbidden_pass")):
+                failures.append(f"최종 이미지 {aid} 필수/금지/규격 조건 미충족")
+                final_ok = False
+            if int(c.get("style_score", 0)) < int(style_min):
+                failures.append(f"최종 이미지 {aid} 스타일 점수 {c.get('style_score')} < {style_min}")
+                final_ok = False
+            seen_scenes.add(c["scene_id"])
+            scores.append(int(c["style_score"]))
+
+        if len(seen_scenes) != 6:
+            failures.append(f"최종 이미지가 6개 장면을 모두 커버하지 못함 ({len(seen_scenes)}개)")
+            final_ok = False
+        avg_score = sum(scores) / max(len(scores), 1)
+        if avg_score < FINAL_AVG_MIN:
+            failures.append(f"최종 6개 스타일 평균 {avg_score:.2f} < {FINAL_AVG_MIN}")
+            final_ok = False
+
+    if final_ok:
+        messages.append("[Pass] 최종 6개 · 장면마다 하나 · 바이트 동일 · 규격 · 필수 100% · 금지 0 · 스타일")
+
+    # [1차]: [관문 5] QUALITY_REPORT.md 의 필수 5개 절 존재와 실패 분석 표 3건 이상(원인 3종 이상)을 검증합니다.
+    # [2차]: 5관문! 품질 보고서에 5개 챕터가 다 있고, 서로 다른 원인의 실패 분석이 3건 이상 적혔는지 확인합니다.
+    report_path = root_path / "reports" / "QUALITY_REPORT.md"
+    failure_rows = []
+    report_ok = True
+    if not report_path.is_file():
+        failures.append("품질 보고서 누락: reports/QUALITY_REPORT.md")
+        report_ok = False
+    else:
+        report_text = report_path.read_text(encoding="utf-8")
+        missing_secs = [sec for sec in REQUIRED_REPORT_SECTIONS if sec not in report_text]
+        if missing_secs:
+            failures.append(f"품질 보고서 누락 절: {', '.join(missing_secs)}")
+            report_ok = False
+        failure_rows = _parse_failure_table(report_text)
+        distinct_causes = {row[1] for row in failure_rows if row[1]}
+        if len(failure_rows) < 3 or len(distinct_causes) < 3:
+            failures.append(
+                f"실패 분석 3건 및 원인 3종 이상 미충족 (현재 {len(failure_rows)}건 / 원인 {len(distinct_causes)}종)"
+            )
+            report_ok = False
+
+    if report_ok:
+        messages.append("[Pass] 품질 보고서 다섯 절 · 실패 분석 3건 · 원인 3종")
+
+    # [1차]: 통과 메시지와 실패 메시지를 출력하고, 실패가 0건일 때만 최종 [Pass] 요약 줄을 출력합니다.
+    # [2차]: 5관문 심사 결과를 화면에 보고하며, 단 하나라도 불합격이 있으면 최종 합격 도장을 찍지 않습니다.
+    for msg in messages:
+        print(msg)
+    for err in failures:
+        print(f"[Fail] {err}")
+
+    if not failures:
+        summary_line = f"[Pass] 후보 {len(manifest)} / 최종 {len(final_pngs)} / 프롬프트 버전 {len(PROMPT_VERSIONS)} / 실패 분석 {len(failure_rows)}"
+        print(summary_line)
+        return True, messages + [summary_line]
+    return False, failures
+
+
+# [1차]: CLI 인자(--root, --style-min)를 정의하고 파싱합니다.
+# [2차]: 검증할 기준 폴더와 스타일 합격선 옵션을 터미널에서 입력받습니다.
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description="제출 패키지 전체 정합성을 검증한다")
+    parser.add_argument("--root", default=".", help="기준 폴더")
+    parser.add_argument("--style-min", type=int, default=6, help="스타일 합계 합격선")
+    return parser.parse_args(argv)
+
+
+# [1차]: 메인 진입점으로 패키지 검증을 수행하고 실패 시 종료 코드 1로 프로세스를 종료합니다.
+# [2차]: 감사관을 출동시켜 불합격 항목이 나오면 에러 코드(1)를 반환해 납품을 중단시킵니다.
+def main(argv=None):
+    args = parse_args(argv)
+    passed, _ = validate_package(root=args.root, style_min=args.style_min)
+    if not passed:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
+
